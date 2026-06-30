@@ -99,6 +99,7 @@ week1-promptforge/
 - `screenshots/` - Application screenshots
 - `requirements.txt` - Project dependencies
 - `README.md` - Project documentation
+- `problemset_solutions` - Solutions os problem set
 
 ---
 
