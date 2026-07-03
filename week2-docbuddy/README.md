@@ -252,7 +252,7 @@ The model is able to understand the follow-up question using recent chat history
 
 ## Out-of-Context Question
 
-![Out-of-Context Question](screenshots/outof_context_question.png)
+![Out-of-Context Question](screenshots/outof_context_questions.png)
 
 ---
 
