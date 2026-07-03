@@ -19,8 +19,6 @@ def index_documents(pdf_paths: list):
     # Load PDFs, split them into chunks,
     # Create embeddings and store them in ChromaDB.
     
-    
-
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=500,
         chunk_overlap=100,
@@ -67,9 +65,10 @@ def index_documents(pdf_paths: list):
 
 
 
-def ask(question: str, vectorstore):
+def ask(question: str, vectorstore, history=None):
     
-    # Retrieve relevant chunks and generate an answer.
+    # Retrieve relevant chunks and generate an answer,
+    # using recent conversation history for context.
     
     retriever = vectorstore.as_retriever(search_kwargs={"k": 5,})
 
@@ -93,24 +92,32 @@ def ask(question: str, vectorstore):
             f"{doc.page_content}\n\n"
         )
 
-    system_prompt = ("Answer using ONLY the context below.\n "
+    system_prompt = ("Answer using ONLY the context below and the prior conversation.\n "
             "If the answer isn't there, say: 'I don't have that information in the uploaded documents.'\n "
             "After your answer, add a 'Sources:' line." )
     
     
     messages = [
-    {
-        "role": "system",
-        "content": system_prompt
-    },
-    {
-        "role": "user",
-        "content": (
-            f"Context:\n\n{context_display}\n\n"
-            f"Question:\n{question}"
-        ),
-    },
+        {
+            "role": "system",
+            "content": system_prompt
+        }
     ]
+
+    # Include only the most recent turns to keep the prompt small and fast
+    if history:
+        messages.extend(history[-10:])   # last 10 messages ≈ 5 Q&A turns
+
+    # Current turn: retrieved context + the actual question
+    messages.append(
+        {
+            "role": "user",
+            "content": (
+                f"Context:\n\n{context_display}\n\n"
+                f"Question:\n{question}"
+            ),
+        }
+    )
  
     response = client.chat.completions.create(
         model="llama-3.3-70b-versatile",
@@ -182,7 +189,7 @@ def respond(message, history):
             "Please index documents first."
         )
 
-    answer, context_display = ask(message, vectorstore)
+    answer, context_display = ask(message, vectorstore, history)
 
     history.append(
         {
@@ -225,7 +232,7 @@ with gr.Blocks(title="DocBuddy Pro") as demo:
 
             chatbot = gr.Chatbot(
                 
-                height=650,
+                height=560,
             )
 
             msg = gr.Textbox(
