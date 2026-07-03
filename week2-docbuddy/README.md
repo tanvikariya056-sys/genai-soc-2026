@@ -90,7 +90,7 @@ week2-docbuddy/
 Clone the repository
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/tanvikariya056-sys/genai-soc-2026.git
 ```
 
 Move into the project directory
