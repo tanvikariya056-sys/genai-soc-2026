@@ -1,2 +1,19 @@
-.env
+# Virtual Environment
 venv/
+
+# Environment Variables
+.env
+
+# Python Cache
+__pycache__/
+*.py[cod]
+
+# Chroma Vector Database
+chroma_store/
+
+# Gradio Files
+.gradio/
+
+# OS Files
+.DS_Store
+Thumbs.db
