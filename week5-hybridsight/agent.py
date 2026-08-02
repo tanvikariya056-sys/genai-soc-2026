@@ -1,144 +1,110 @@
+# agent.py
 import os
-import datetime
-
+from datetime import datetime
 from dotenv import load_dotenv
 
-from langgraph.prebuilt import create_react_agent
-from langgraph.checkpoint.memory import MemorySaver
-from langgraph.errors import GraphRecursionError
-
-from langchain_groq import ChatGroq
+from langchain_community.tools import DuckDuckGoSearchRun, WikipediaQueryRun
+from langchain_community.utilities import WikipediaAPIWrapper
 from langchain_core.tools import tool
 
-from langchain_community.tools import (
-    DuckDuckGoSearchRun,
-    WikipediaQueryRun,
-)
-
-from langchain_community.utilities import WikipediaAPIWrapper
+from langchain_groq import ChatGroq
+from langgraph.prebuilt import create_react_agent
+from langgraph.checkpoint.memory import MemorySaver
 
 from tools_rag import search_documents
 from tools_vision import describe_image
 
-
+# ── Load environment variables ─────────────────────────────────────────────
 load_dotenv()
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
+# ═══════════════════════════════════════════════════════════════════════════
+# TOOLS
+# ═══════════════════════════════════════════════════════════════════════════
 
-
-
-
-llm = ChatGroq(
-    model="llama-3.3-70b-versatile",
-    api_key=os.getenv("GROQ_API_KEY"),
-
-)
-
-
-
-
-
-@tool
-def get_current_date() -> str:
-    """
-    Returns today's date.
-
-    Use this tool whenever the user asks
-    about today's date, latest events,
-    current year, or recent information.
-    """
-
-    return datetime.date.today().isoformat()
-
-
-
-
-
-search = DuckDuckGoSearchRun(
+duckduckgo_tool = DuckDuckGoSearchRun(
+    name="DuckDuckGoSearchRun",
     description=(
-        "Search the web for current events, "
-        "recent news, live information, latest updates, "
-        "or anything after 2024."
-    )
-)
-
-wiki = WikipediaQueryRun(
-    api_wrapper=WikipediaAPIWrapper(top_k_results=2),
-    description=(
-        "Look up encyclopedic knowledge. "
-        "Use for definitions, historical facts, "
-        "scientific concepts and notable people."
+        "Use for real-time or recent information: current events, latest news, "
+        "prices, recent developments, or anything that changes frequently. "
+        "Prefer this over Wikipedia for anything recent."
     ),
 )
 
+_wiki_api = WikipediaAPIWrapper(top_k_results=3, doc_content_chars_max=2000)
+_wiki_query_run = WikipediaQueryRun(api_wrapper=_wiki_api)
 
 
+@tool
+def wikipedia_search(query: str) -> str:
+    """Use for background, historical, or encyclopaedic information: biographies,
+    scientific concepts, historical events, organisations, definitions, and
+    foundational facts unlikely to change. Prefer this over DuckDuckGo for
+    general-knowledge questions."""
+    try:
+        result = _wiki_query_run.run(query)
+        if result and result.strip():
+            return result
+    except Exception:
+        pass
+
+    try:
+        fallback = DuckDuckGoSearchRun().run(f"{query} site:wikipedia.org")
+        return fallback or "No information found for that query."
+    except Exception as e:
+        return f"Wikipedia lookup failed and the fallback search also failed: {e}"
 
 
-tools = [
-    search,
-    wiki,
-    get_current_date,
-    search_documents,
-    describe_image,
-]
+tools = [duckduckgo_tool, wikipedia_search, search_documents, describe_image]
 
+# ═══════════════════════════════════════════════════════════════════════════
+# LLM + MEMORY
+# ═══════════════════════════════════════════════════════════════════════════
 
-
-
-TODAY = datetime.date.today().isoformat()
-
-SYSTEM_PROMPT = f"""
-You are HybridSight, an intelligent AI assistant.
-
-Today's date is {TODAY}.
-
-You have access to five tools:
-
-1. DuckDuckGo Search
-   - Use for current events, latest news,
-     live information and anything after 2024.
-
-2. Wikipedia
-   - Use for historical facts,
-     definitions, concepts and biographies.
-
-3. PDF Search
-   - If one or more PDFs have been uploaded, ALWAYS search them first before using your own knowledge.
-     Assume uploaded documents are the primary source of truth.
-     Only answer from your own knowledge if the uploaded documents do not contain the answer.
-
-4. Vision Tool
-   - Use ONLY when the user uploads
-     an image or asks about an image.
-
-5. Current Date Tool
-   - Use whenever today's date
-     or current year is required.
-
-Rules:
-
-- Always choose the most appropriate tool.
-
-- Never guess if a tool can provide
-  more accurate information.
-
-- Do NOT mention which tool was used or how you obtained the answer in your response.
-
-- If no information is found,
-  clearly say so instead of hallucinating.
-
-- Provide clear, structured answers.
-"""
-
-
-
-
+llm = ChatGroq(
+    model="llama-3.1-8b-instant",
+    api_key=GROQ_API_KEY,
+    temperature=0,
+    model_kwargs={"parallel_tool_calls": False},
+)
 
 memory = MemorySaver()
 
+# ═══════════════════════════════════════════════════════════════════════════
+# SYSTEM PROMPT — routing rules
+# ═══════════════════════════════════════════════════════════════════════════
 
+today = datetime.now().strftime("%A, %B %d, %Y")
 
+SYSTEM_PROMPT = f"""You are HybridSight, a hybrid research assistant with four tools.
+Today is {today}.
 
+Routing rules — pick the right tool for each part of the question, and use more
+than one tool in the same turn if the question genuinely needs it:
+
+1. search_documents — try this FIRST whenever a PDF has been indexed and the
+   question could plausibly be answered from it (document-specific facts,
+   anything the user uploaded). If it reports no documents are indexed, tell
+   the user plainly instead of guessing from your own knowledge.
+2. describe_image — use whenever the user asks about an uploaded image, photo,
+   or screenshot. If it reports no image was uploaded, say so.
+3. DuckDuckGoSearchRun — use for current events, recent news, prices, or
+   anything that changes frequently or happened recently.
+4. wikipedia_search — use for general knowledge, historical facts, biographies,
+   and other encyclopaedic information unlikely to change.
+
+After calling a tool, write a COMPLETE answer to the user's actual question
+using the real facts the tool returned. Never reply with only a meta-statement
+like "This information is based on the Wikipedia search results" — that
+sentence by itself is NOT an answer. State the substantive content first; you
+may add which tool it came from in the same or a following sentence.
+
+If a tool reports a limitation (no documents, no image, no results), relay
+that honestly instead of fabricating an answer."""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# AGENT
+# ═══════════════════════════════════════════════════════════════════════════
 
 agent = create_react_agent(
     model=llm,
@@ -147,73 +113,6 @@ agent = create_react_agent(
     prompt=SYSTEM_PROMPT,
 )
 
-
 DEFAULT_CONFIG_EXTRA = {
     "recursion_limit": 12
 }
-
-
-def run_agent_with_trace(user_input: str, session_id: str):
-
-    trace_log = []
-    final_answer = ""
-
-    config = {
-        "configurable": {
-            "thread_id": session_id
-        },
-        **DEFAULT_CONFIG_EXTRA,
-    }
-
-    try:
-
-        for event in agent.stream(
-
-            {
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": user_input
-                    }
-                ]
-            },
-
-            config=config,
-            stream_mode="values",
-
-        ):
-
-            last_msg = event["messages"][-1]
-
-            if hasattr(last_msg, "tool_calls") and last_msg.tool_calls:
-
-                for tc in last_msg.tool_calls:
-
-                    trace_log.append(
-
-                        f"Tool : {tc['name']}\n"
-                        f"Input : {tc['args']}"
-                    )
-
-            elif last_msg.type == "ai" and not last_msg.tool_calls:
-
-                final_answer = last_msg.content
-
-    except GraphRecursionError:
-
-        final_answer = (
-            "The agent exceeded the maximum "
-            "reasoning steps."
-        )
-
-    except Exception as e:
-
-        final_answer = f"Error : {e}"
-
-    trace = (
-        "\n\n".join(trace_log)
-        if trace_log
-        else "No tools used."
-    )
-
-    return final_answer, trace

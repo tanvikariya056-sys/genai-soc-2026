@@ -28,7 +28,15 @@ def index_pdf(pdf_path: str) -> str:
     Multiple PDFs are supported.
     """
 
-    
+    # Clear previous documents from the vector store collection
+    try:
+        data = vectorstore.get()
+        if data and "ids" in data and data["ids"]:
+            vectorstore.delete(ids=data["ids"])
+            print(f"Cleared {len(data['ids'])} existing chunks from vector store.")
+    except Exception as e:
+        print(f"Error clearing previous vector store: {e}")
+
     loader = PyPDFLoader(pdf_path)
     documents = loader.load()
 

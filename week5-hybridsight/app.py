@@ -4,8 +4,7 @@ import gradio as gr
 from agent import agent, DEFAULT_CONFIG_EXTRA
 from ingest import index_pdf
 from image_utils import image_to_data_uri
-from tools_vision import describe_image
-
+from tools_vision import describe_image, set_current_image, clear_current_image
 
 
 def handle_pdf_upload(file):
@@ -15,6 +14,19 @@ def handle_pdf_upload(file):
     return index_pdf(file.name)
 
 
+def handle_image_upload(filepath):
+    if filepath is None:
+        clear_current_image()
+        print("[DEBUG app.py] handle_image_upload called with None. Cleared image.")
+        return "No image uploaded."
+    try:
+        data_uri = image_to_data_uri(filepath)
+        set_current_image(data_uri)
+        print(f"[DEBUG app.py] handle_image_upload called. Image set in tools_vision. URI starts with: {data_uri[:50]}...")
+    except Exception as e:
+        print(f"[DEBUG app.py] handle_image_upload error: {e}")
+        return f"⚠️ Could not process that image: {e}"
+    return "✅ Image ready — ask a question about it below."
 
 
 def chat(message, image, history, session_id):
@@ -22,35 +34,17 @@ def chat(message, image, history, session_id):
     if not message or not message.strip():
         return history, session_id, ""
 
-    history = history or []
-
-    
-
-    if image is not None and ("image" in message.lower() or "photo" in message.lower() or "picture" in message.lower()):
-
-        data_uri = image_to_data_uri(image)
-
+    # Dynamically sync the uploaded image to tools_vision's context for this chat turn
+    if image is not None:
         try:
-            final_answer = describe_image.invoke(
-                {"image_data": data_uri}
-            )
+            data_uri = image_to_data_uri(image)
+            set_current_image(data_uri)
         except Exception as e:
-            final_answer = f"Vision Error: {e}"
+            print(f"[DEBUG app.py] Error syncing image to vision tool: {e}")
+    else:
+        clear_current_image()
 
-        history = history + [
-            {
-                "role": "user",
-                "content": message,
-            },
-            {
-                "role": "assistant",
-                "content": final_answer,
-            },
-        ]
-
-        return history, session_id, "Tool Used: Vision"
-
-    
+    history = history or []
 
     config = {
         "configurable": {
@@ -130,26 +124,37 @@ with gr.Blocks(title="HybridSight") as demo:
 )
 
     with gr.Row():
-
         pdf_upload = gr.File(
             label="Upload PDF",
             file_types=[".pdf"],
         )
-
         image_upload = gr.Image(
             label="Upload Image (Optional)",
             type="filepath",
         )
 
-    index_status = gr.Textbox(
-        label="PDF Indexing Status",
-        interactive=False,
-    )
+    with gr.Row():
+        index_status = gr.Textbox(
+            label="PDF Indexing Status",
+            interactive=False,
+            value="No PDF uploaded.",
+        )
+        image_status = gr.Textbox(
+            label="Image Status",
+            interactive=False,
+            value="No image uploaded.",
+        )
 
     pdf_upload.change(
         handle_pdf_upload,
         inputs=pdf_upload,
         outputs=index_status,
+    )
+
+    image_upload.change(
+        handle_image_upload,
+        inputs=image_upload,
+        outputs=image_status,
     )
 
     chatbot = gr.Chatbot(
@@ -193,9 +198,6 @@ with gr.Blocks(title="HybridSight") as demo:
     ).then(
         lambda: "",
         outputs=msg_box,
-    ).then(
-        lambda: None,
-        outputs=image_upload,
     )
 
     msg_box.submit(
@@ -214,9 +216,6 @@ with gr.Blocks(title="HybridSight") as demo:
     ).then(
         lambda: "",
         outputs=msg_box,
-    ).then(
-        lambda: None,
-        outputs=image_upload,
     )
 
 
