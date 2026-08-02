@@ -28,7 +28,7 @@ load_dotenv()
 
 
 llm = ChatGroq(
-    model="meta-llama/llama-4-scout-17b-16e-instruct",
+    model="llama-3.3-70b-versatile",
     api_key=os.getenv("GROQ_API_KEY"),
 
 )
@@ -122,7 +122,7 @@ Rules:
 - Never guess if a tool can provide
   more accurate information.
 
-- Mention which tool was used.
+- Do NOT mention which tool was used or how you obtained the answer in your response.
 
 - If no information is found,
   clearly say so instead of hallucinating.
